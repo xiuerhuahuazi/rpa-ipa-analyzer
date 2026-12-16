@@ -1,0 +1,25 @@
+{
+  "expected_count": 3,
+  "rows": [
+    {
+      "id": "R1",
+      "group": "A",
+      "done": true
+    },
+    {
+      "id": "R2",
+      "group": "A",
+      "done": false
+    },
+    {
+      "id": "R2",
+      "group": "A",
+      "done": false
+    },
+    {
+      "id": "R3",
+      "group": "B",
+      "done": true
+    }
+  ]
+}
