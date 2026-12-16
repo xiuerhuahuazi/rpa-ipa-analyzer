@@ -65,6 +65,9 @@ jobs:
           python "$EXTRACT_NODES" extract "${GITHUB_WORKSPACE}/evals/golden/baseline_project" --force
           ls -la "${GITHUB_WORKSPACE}/evals/golden/baseline_project/.extracted_nodes/"
 
+      - name: Check portable skills with synthetic inputs
+        run: python -m unittest discover -s tests -v
+
       - name: Run evals
         run: |
           EXTRACT_NODES=$(find "${GITHUB_WORKSPACE}" -maxdepth 5 -name 'extract_nodes.py' -type f -not -path '*/.extracted_nodes/*' -print -quit)

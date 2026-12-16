@@ -1,0 +1,190 @@
+"""Inspect an IPA snapshot and validate a user-reviewed capability plan offline."""
+import argparse
+from collections import defaultdict, deque
+from hashlib import sha256
+import json
+from pathlib import Path
+import posixpath
+import sys
+
+
+def normalize(value):
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("invalid flow reference")
+    return posixpath.normpath(value.strip().strip('"').replace("\\", "/"))
+
+
+def read_json(data):
+    obj = json.loads(data.decode("utf-8-sig"))
+    if not isinstance(obj, dict):
+        raise ValueError("expected a JSON object")
+    return obj
+
+
+def artifact(root, node):
+    name = node.get("file")
+    if not isinstance(name, str) or not name:
+        return "missing"
+    path = root / name
+    if ("/" in name or "\\" in name or ":" in name or path.is_symlink()
+            or path.resolve().parent != root.resolve()):
+        return "unsafe"
+    if not path.is_file():
+        return "missing"
+    expected = node.get("artifact_sha256")
+    if not expected:
+        return "unverified"
+    return "verified" if sha256(path.read_bytes()).hexdigest() == expected else "changed"
+
+
+def inspect(path, entry):
+    data = path.read_bytes()
+    manifest = read_json(data)
+    nodes = manifest["nodes"]
+    edges = manifest["edges"]
+    if not isinstance(nodes, list) or not nodes or not isinstance(edges, list):
+        raise ValueError("expected nodes and edges")
+    if manifest.get("total_nodes", len(nodes)) != len(nodes):
+        raise ValueError("node count mismatch")
+    index = {}
+    for node in nodes:
+        key = normalize(node["flow_file"]), node["node_id"]
+        if not isinstance(key[1], str) or not key[1] or key in index:
+            raise ValueError("missing or ambiguous node identity")
+        index[key] = node
+
+    # Edges include control nodes omitted by code extraction. Keep those
+    # vertices when walking the graph. Never infer entry from list order.
+    links = defaultdict(set)
+    starts = defaultdict(set)
+    for edge in edges:
+        flow = normalize(edge["flow_file"])
+        source, target = edge["sourceNode"], edge["targetNode"]
+        if not all(isinstance(x, str) and x for x in (source, target)):
+            raise ValueError("invalid edge")
+        links[flow, source].add((flow, target))
+        if source.startswith("process_start"):
+            starts[flow].add((flow, source))
+
+    entry = normalize(entry)
+    known_flows = {k[0] for k in index} | set(starts)
+    if entry not in known_flows:
+        raise ValueError("unknown entry flow")
+    gaps = set()
+    if manifest.get("missing_flows"):
+        gaps.add("missing_flow_file")
+    if not manifest.get("edges_collected", True) or not starts[entry]:
+        gaps.add("no_entry_edges")
+    if len(starts[entry]) > 1:
+        gaps.add("ambiguous_start")
+    queue = deque(starts[entry])
+    visited = set()
+    while queue:
+        key = queue.popleft()
+        if key in visited:
+            continue
+        visited.add(key)
+        queue.extend(links[key])
+        node = index.get(key, {})
+        if node.get("component") == "sub_process":
+            raw = node.get("input_vars", {}).get("process_path")
+            if not isinstance(raw, str) or not raw.strip() or len(starts[normalize(raw)]) != 1:
+                gaps.add("unresolved_call")
+            else:
+                queue.extend(starts[normalize(raw)])
+
+    rows = []
+    for (flow, node_id), node in sorted(index.items()):
+        state = "reachable" if (flow, node_id) in visited else "unreachable"
+        # Block edges have their own scope. No implicit jump into a block.
+        if node.get("parent_block") or "::" in flow or not starts[flow] or gaps:
+            state = "unknown" if state != "reachable" else state
+        rows.append({
+            "flow": flow, "node": node_id, "path": state,
+            "artifact": artifact(path.parent, node),
+            "kind": node.get("artifact_kind") or node.get("extraction_method", "unknown"),
+        })
+    return {"entry": entry, "manifest_sha256": sha256(data).hexdigest(),
+            "gaps": sorted(gaps), "nodes": rows}
+
+
+def strings(values):
+    return isinstance(values, list) and values and all(
+        isinstance(v, str) and v.strip() for v in values)
+
+
+def validate(report, plan):
+    errors = []
+    if plan.get("manifest_sha256") != report["manifest_sha256"] or plan.get("entry") != report["entry"]:
+        errors.append("snapshot or entry mismatch")
+    if report["gaps"]:
+        errors.append("unresolved graph gaps")
+    index = {(r["flow"], r["node"]): r for r in report["nodes"]}
+    ids = set()
+    caps = plan.get("capabilities")
+    if not isinstance(caps, list) or not caps:
+        return errors + ["missing capabilities"]
+    for number, cap in enumerate(caps, 1):
+        prefix = "capability %d: " % number
+        cid = cap.get("id")
+        if not strings([cid]) or cid in ids:
+            errors.append(prefix + "missing or duplicate id")
+        ids.add(cid)
+        for field in ("inputs", "outputs", "tests"):
+            if not strings(cap.get(field)):
+                errors.append(prefix + "invalid " + field)
+        if cap.get("placement") not in ("core", "connector", "host", "retain"):
+            errors.append(prefix + "invalid placement")
+        effect = cap.get("effect")
+        if effect not in ("none", "file_read", "file_write", "remote_read", "remote_write"):
+            errors.append(prefix + "invalid effect")
+        if cap.get("placement") == "core" and effect != "none":
+            errors.append(prefix + "isolate side effects from the core")
+        if effect == "remote_write":
+            for field in ("authorization", "idempotency_key", "reconciliation"):
+                if not strings([cap.get(field)]):
+                    errors.append(prefix + "missing " + field)
+        if cap.get("parity") not in ("exact", "invariants", "changed", "unmeasured"):
+            errors.append(prefix + "invalid parity")
+        if not strings([cap.get("reason")]):
+            errors.append(prefix + "missing decision rationale")
+        refs = cap.get("sources")
+        if not isinstance(refs, list) or not refs:
+            errors.append(prefix + "missing sources")
+            continue
+        for ref in refs:
+            row = index.get((normalize(ref["flow"]), ref["node"]))
+            if not row:
+                errors.append(prefix + "unknown source")
+            elif cap.get("placement") != "retain":
+                if row["path"] != "reachable" or row["artifact"] != "verified":
+                    errors.append(prefix + "source not reachable and verified")
+                if cap.get("parity") == "exact" and row["kind"] != "code":
+                    errors.append(prefix + "summary cannot establish exact behavior")
+    return errors
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("manifest", type=Path)
+    parser.add_argument("--entry", required=True)
+    parser.add_argument("--plan", type=Path)
+    args = parser.parse_args()
+    try:
+        report = inspect(args.manifest, args.entry)
+        if args.plan:
+            errors = validate(report, read_json(args.plan.read_bytes()))
+            result = {"stage": "plan", "ok": not errors, "errors": errors}
+        else:
+            clean = not report["gaps"] and all(
+                r["artifact"] == "verified" for r in report["nodes"])
+            result = dict(report, stage="inventory", ok=clean)
+    except (OSError, ValueError, TypeError, AttributeError, KeyError, RuntimeError):
+        result = {"stage": "input", "ok": False,
+                  "errors": ["check JSON structure, flow selection and file access"]}
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0 if result["ok"] else 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

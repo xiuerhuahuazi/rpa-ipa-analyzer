@@ -22,7 +22,7 @@
 3. 发布后更新 VERSION 文件
 
 ### 安装路径（3.2+）
-- **唯一技能**：`~/.claude/skills/rpa-ipa-analyzer/` ← 来自 `skills/rpa-ipa-analyzer/`
+- **独立技能**：从 `skills/` 按需复制 `rpa-ipa-analyzer` 或 `ipa-to-skills` 目录。仅用虚构数据作公开测试。
 - Cursor：`~/.cursor/skills/rpa-ipa-analyzer/`
 - **已废弃**：`rpa-ipa-update`、`rpa-ipa-audit` 独立 skill 目录（请删除）
 - 零外部依赖（Python 3.8+ 标准库）

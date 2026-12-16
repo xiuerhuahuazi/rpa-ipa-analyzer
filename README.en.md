@@ -1,6 +1,10 @@
 # rpa-ipa-analyzer
 
-Analyze, incrementally update, or audit IPA Studio RPA projects. **One installable skill** with three modes.
+Install the analyzer for analysis, updates and audits. Install
+[ipa-to-skills](skills/ipa-to-skills/SKILL.md) separately for local reachability
+checks and portable capability plans. Copy its entire directory to your skill root.
+Keep source projects, extracts, plans and run logs private. Run synthetic checks
+with `python -m unittest discover -s tests`.
 
 ## Modes
 
