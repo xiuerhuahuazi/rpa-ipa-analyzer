@@ -37,7 +37,7 @@ def artifact(root, node):
     return "verified" if sha256(path.read_bytes()).hexdigest() == expected else "changed"
 
 
-def inspect(path, entry):
+def inspect(path, entry, dependencies=False):
     data = path.read_bytes()
     manifest = read_json(data)
     nodes = manifest["nodes"]
@@ -104,8 +104,41 @@ def inspect(path, entry):
             "artifact": artifact(path.parent, node),
             "kind": node.get("artifact_kind") or node.get("extraction_method", "unknown"),
         })
-    return {"entry": entry, "manifest_sha256": sha256(data).hexdigest(),
-            "gaps": sorted(gaps), "nodes": rows}
+    report = {"entry": entry, "manifest_sha256": sha256(data).hexdigest(),
+              "gaps": sorted(gaps), "nodes": rows}
+    if dependencies:
+        # Embedded Python distributions may omit the script directory.
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        try:
+            from dataflow import analyze
+        finally:
+            sys.path.pop(0)
+        report["dependencies"] = analyze(index, links, starts, visited, report)
+    return report
+
+
+def boundaries(report, plan):
+    """Use one-based positions to avoid copying plan text into the result."""
+    owners = defaultdict(set)
+    for position, capability in enumerate(plan["capabilities"], 1):
+        for ref in capability["sources"]:
+            owners[normalize(ref["flow"]), ref["node"]].add(position)
+    links = []
+    for binding in report["dependencies"]["inputs"]:
+        flow = binding["flow"]
+        readers = owners[flow, binding["reader"]]
+        for source in binding["writers"]:
+            writers = owners[flow, source["node"]]
+            for writer in sorted(writers):
+                for reader in sorted(readers - {writer}):
+                    links.append({"from": writer, "to": reader, "flow": flow,
+                                  "writer": source["node"], "output_slot": source["output_slot"],
+                                  "reader": binding["reader"], "input_slot": binding["input_slot"],
+                                  "status": binding["status"]})
+    unassigned = [{"flow": r["flow"], "node": r["node"]} for r in report["nodes"]
+                  if r["path"] == "reachable" and r["kind"] == "code"
+                  and not owners.get((r["flow"], r["node"]))]
+    return {"links": links, "unassigned": unassigned}
 
 
 def strings(values):
@@ -190,19 +223,27 @@ def main():
     parser.add_argument("manifest", type=Path)
     parser.add_argument("--entry", required=True)
     parser.add_argument("--plan", type=Path)
+    parser.add_argument("--dependencies", action="store_true",
+                        help="trace mapped inputs and suggest capability boundaries")
     args = parser.parse_args()
     try:
-        report = inspect(args.manifest, args.entry)
+        report = inspect(args.manifest, args.entry, args.dependencies)
         if args.plan:
             plan = read_json(args.plan.read_bytes())
             errors = validate(report, plan)
             result = {"stage": "plan", "ok": not errors, "errors": errors}
             if not errors:
                 result["validation"] = validation_scope(plan)
+                if args.dependencies:
+                    result["boundaries"] = boundaries(report, plan)
+                    result["dependencies"] = report["dependencies"]
         else:
             clean = not report["gaps"] and all(
                 r["artifact"] == "verified" for r in report["nodes"])
             result = dict(report, stage="inventory", ok=clean)
+    except ImportError:
+        result = {"stage": "package", "ok": False,
+                  "errors": ["check that the full scripts directory is installed"]}
     except (OSError, ValueError, TypeError, AttributeError, KeyError, RuntimeError):
         result = {"stage": "input", "ok": False,
                   "errors": ["check JSON structure, flow selection and file access"]}

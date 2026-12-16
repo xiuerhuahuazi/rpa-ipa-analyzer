@@ -7,7 +7,9 @@
 [
   "SKILL.md",
   "references/contract.md",
+  "references/dataflow.md",
   "references/packaging.md",
+  "scripts/dataflow.py",
   "scripts/package_skill.py",
   "scripts/plan.py"
 ]

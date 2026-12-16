@@ -29,6 +29,10 @@ unknown 包括缺入口、嵌套块和无法解析的调用。不要凭节点名
 
 ## 2. 为每项能力记录决定
 
+拆分业务能力时加 `--dependencies`，沿连线追溯脚本输入的最近写入者。
+先检查待核实的节点和分支，再按用户目标审阅候选分组。与 `--plan` 合用时检查跨能力传值和遗漏的脚本。
+字段定义、编号和限制见 [变量依赖与能力边界](references/dataflow.md)。
+
 按 [迁移计划格式与验收方法](references/contract.md) 在仓库外创建 plan.private.json。
 从 inventory 复制 entry 和 manifest_sha256。把确定性核心、外部连接器、宿主绑定与保留的原步骤分开。
 逐项标记 authentication 类别，validation_mode 固定为 offline。优先复用已证实的行为。
