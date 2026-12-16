@@ -61,6 +61,7 @@ def extract_project(project_path: str, force: bool = False,
     all_metas: list[dict] = []
     all_edges: list[dict] = []
     missing_flows = []
+    flow_defaults = {}
     seq = 0
     stats = {"py": 0, "js": 0, "heuristic": 0, "total_lines": 0, "ui_nodes": 0}
 
@@ -77,6 +78,8 @@ def extract_project(project_path: str, force: bool = False,
             flow = json.load(f)
 
         metas, edges = extract_nodes_from_flow(flow, flow_path_rel)
+        defaults = json.dumps(flow.get("global_vars", {}), sort_keys=True)
+        flow_defaults[flow_path_rel] = sha256(defaults.encode("utf-8")).hexdigest()
 
         for edge in edges:
             all_edges.append({
@@ -145,6 +148,7 @@ def extract_project(project_path: str, force: bool = False,
                 "file": filename,
                 "artifact_kind": "parameter-summary" if is_heuristic else "code",
                 "artifact_sha256": sha256((out_dir / filename).read_bytes()).hexdigest(),
+                "properties_sha256": meta.properties_sha256,
                 "flow_file": meta.flow_path,
                 "component": meta.component_id,
                 "input_vars": meta.input_vars,
@@ -176,6 +180,7 @@ def extract_project(project_path: str, force: bool = False,
         "duplicates": {h: seqs for h, seqs in duplicates.items()} if duplicates else {},
         "edges": all_edges if collect_edges else [],
         "missing_flows": missing_flows,
+        "flow_defaults_sha256": flow_defaults,
         "edges_collected": collect_edges,
         "nodes": all_metas,
         "_schema_version": "2.0",

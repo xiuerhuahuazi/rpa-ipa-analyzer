@@ -28,6 +28,7 @@ class NodeMeta:
     code_lines: int
     extraction_method: str
     parent_block: str = ""
+    properties_sha256: str = ""
 
 
 @dataclass

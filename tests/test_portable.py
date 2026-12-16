@@ -27,6 +27,18 @@ def write(path, obj):
     path.write_text(json.dumps(obj), encoding="utf-8")
 
 
+def script(identity, reads=None, writes=None, js=False):
+    item = node(identity, "browser_inject_js_code" if js else "script_python_execute",
+                "js_code" if js else "python_script",
+                "throw new Error('offline');" if js else "raise RuntimeError('offline')")
+    item["properties"][1]["params"].append({
+        "id": "js_input_variables" if js else "python_input_variables",
+        "value": reads or {}})
+    item["properties"].append({"type": "output_params", "params": [
+        {"id": "_script_execute_result", "value": writes or {}}]})
+    return item
+
+
 class PortableTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -79,6 +91,198 @@ class PortableTest(unittest.TestCase):
             file = self.path.parent / item["file"]
             self.assertTrue(file.is_file())
             self.assertNotIn("FAKE_INPUT_SENTINEL", file.read_text(encoding="utf-8"))
+
+    def graph(self, nodes, edges):
+        write(self.root / "sub.json", flow(nodes, edges))
+        self.execute(self.root.parent / "analyzer/extract_nodes.py", "extract", self.root, "--force")
+        return self.check("--dependencies")
+
+    def test_reassignment_and_plan_boundaries(self):
+        variable = "FAKE_INPUT_SENTINEL"
+        result = self.graph([
+            script("read", {"local": variable}, js=True),
+            script("first", writes={"a": variable}),
+            script("last", writes={"b": variable}),
+            script("orphan", writes={"c": variable})],
+            [("process_start1", "first"), ("first", "last"),
+             ("last", "read"), ("orphan", "read")])
+        self.assertNotIn("dependencies", self.check())
+        deps = result["dependencies"]
+        self.assertEqual(deps["inputs"][0]["writers"], [{"node": "last", "output_slot": 1}])
+        groups = [[s["node"] for s in c["sources"]] for c in deps["candidates"]]
+        self.assertEqual(groups, [["first"], ["last", "read"]])
+        caps = [{"id": key, "inputs": ["in"], "outputs": ["out"], "tests": ["sample"],
+                 "placement": "core", "effect": "none", "parity": "unmeasured",
+                 "reason": "example", "sources": [{"flow": "sub.json", "node": key}]}
+                for key in ("last", "read")]
+        write(self.plan, {"capabilities": caps, "entry": result["entry"],
+                          "manifest_sha256": result["manifest_sha256"]})
+        bounds = self.check("--dependencies", "--plan", self.plan)["boundaries"]
+        self.assertEqual([(b["from"], b["to"]) for b in bounds["links"]], [(1, 2)])
+        self.assertEqual(bounds["unassigned"], [{"flow": "sub.json", "node": "first"}])
+
+    def test_draft_review_and_source_coverage(self):
+        self.graph([script("clean", writes={"out": "FAKE_INPUT_SENTINEL"}),
+                    script("format", {"in": "FAKE_INPUT_SENTINEL"}),
+                    script("uncertain", {"other": "dynamic + 1"}),
+                    script("orphan")],
+                   [("process_start1", "clean"), ("clean", "format"), ("format", "uncertain")])
+        result = self.check("--draft", self.plan)
+        self.assertEqual(result["review_status"], "draft")
+        self.assertEqual(result["capabilities"], 2)
+        text = self.plan.read_text(encoding="utf-8")
+        for value in ("FAKE_INPUT_SENTINEL", "dynamic + 1", "orphan", "RuntimeError"):
+            self.assertNotIn(value, text)
+        plan = json.loads(text)
+        self.assertEqual(plan["review_sources"][0]["node"], "call")
+        self.assertEqual(plan["coverage"], "reachable_code")
+        self.assertEqual(plan["validation_mode"], "offline")
+        self.assertEqual([cap["basis"] for cap in plan["capabilities"]],
+                         ["linear_dependency", "manual_review"])
+        self.assertEqual([s["node"] for s in plan["capabilities"][0]["sources"]],
+                         ["clean", "format"])
+        self.check("--draft", self.plan, code=2)
+        self.assertEqual(self.plan.read_text(encoding="utf-8"), text)
+        for cap in plan["capabilities"]:
+            self.assertIsNone(cap["effect"])
+            self.assertIsNone(cap["placement"])
+            cap.update(inputs=["text"], outputs=["label"], reason="sample",
+                       tests=["empty input"], placement="core", effect="none")
+        write(self.plan, plan)
+        self.assertEqual(self.check("--plan", self.plan, code=2)["errors"], ["draft requires review"])
+        plan["review_status"] = "reviewed"
+        write(self.plan, plan)
+        self.assertEqual(self.check("--plan", self.plan)["validation"]["production"], "skipped")
+        plan["capabilities"].pop()
+        write(self.plan, plan)
+        self.assertIn("unassigned reachable scripts: 1", self.check("--plan", self.plan, code=2)["errors"])
+        plan["coverage"] = "selected"
+        write(self.plan, plan)
+        bounds = self.check("--plan", self.plan, "--dependencies")["boundaries"]
+        self.assertEqual(bounds["unassigned"], [{"flow": "sub.json", "node": "uncertain"}])
+
+    def test_draft_refuses_unsafe_destinations_and_bad_evidence(self):
+        public = self.root / "plan.json"
+        self.check("--draft", public, code=2)
+        self.assertFalse(public.exists())
+        self.manifest["missing_flows"] = ["unknown.json"]
+        write(self.path, self.manifest)
+        self.check("--draft", self.plan, code=2)
+        self.assertFalse(self.plan.exists())
+        self.manifest["missing_flows"] = []
+        write(self.path, self.manifest)
+        (self.path.parent / self.manifest["nodes"][0]["file"]).write_text("changed", encoding="utf-8")
+        self.check("--draft", self.plan, code=2)
+        self.assertFalse(self.plan.exists())
+
+    def impact_fixture(self):
+        nodes = [script("rule", writes={"out": "value"}),
+                 script("show", reads={"v": "value"})]
+        edges = [("process_start2", "rule"), ("rule", "show")]
+        result = self.graph(nodes, edges)
+        before = self.root.parent / "before"
+        shutil.copytree(self.path.parent, before)
+        caps = [{"id": key, "inputs": ["text"], "outputs": ["label"], "tests": ["empty"],
+                 "placement": "core", "effect": "none", "parity": "unmeasured",
+                 "reason": "sample", "sources": [{"flow": "sub.json", "node": key}]}
+                for key in ("rule", "show")]
+        write(self.plan, {"manifest_sha256": result["manifest_sha256"],
+                          "entry": result["entry"], "capabilities": caps})
+        return nodes, edges
+
+    def impact(self, *args, code=0):
+        res = self.execute(self.pkg / "scripts/impact.py", self.root.parent / "before/manifest.json",
+                           self.path, "--plan", self.plan, *args, code=code)
+        self.assertNotIn("FAKE_INPUT_SENTINEL", res)
+        return json.loads(res)
+
+    def test_impact_distinguishes_reordering_and_rule_changes(self):
+        nodes, edges = self.impact_fixture()
+        self.graph(nodes[::-1], edges)
+        result = self.impact()
+        self.assertTrue(result["snapshot_changed"])
+        self.assertFalse(result["review_required"])
+        self.assertEqual(self.impact("--external-change")["downstream"], [1, 2])
+        nodes[0]["properties"][1]["params"][0]["value"] = "result = 'FAKE_INPUT_SENTINEL'"
+        self.graph(nodes, edges)
+        result = self.impact()
+        self.assertEqual(result["direct"], [1])
+        self.assertEqual(result["downstream"], [2])
+        self.assertEqual(result["production"], "skipped")
+        nodes[0] = script("rule", writes={"out": "value"})
+        nodes[1]["properties"][1]["params"][0]["value"] = "result = 'updated'"
+        self.graph(nodes, edges)
+        result = self.impact()
+        self.assertEqual(result["direct"], [2])
+        self.assertEqual(result["downstream"], [])
+
+    def test_impact_checks_links_defaults_and_missing_files(self):
+        nodes, edges = self.impact_fixture()
+        self.graph(nodes, edges[:1])
+        self.assertEqual(self.impact()["direct"], [1, 2])
+        updated = flow(nodes, edges)
+        updated["global_vars"] = {"example": "FAKE_INPUT_SENTINEL"}
+        write(self.root / "sub.json", updated)
+        self.execute(self.root.parent / "analyzer/extract_nodes.py", "extract", self.root, "--force")
+        self.assertEqual(self.impact()["changes"][0]["fields"], ["defaults"])
+        self.plan.write_text("{}", encoding="utf-8")
+        self.assertTrue(self.impact(code=2)["review_required"])
+
+    def test_impact_handles_legacy_snapshots_and_corrupt_artifacts(self):
+        self.impact_fixture()
+        current = json.loads(self.path.read_text(encoding="utf-8"))
+        del current["nodes"][0]["properties_sha256"]
+        write(self.path, current)
+        self.assertIn("legacy_snapshot", self.impact()["full_review_reasons"])
+        (self.path.parent / current["nodes"][0]["file"]).unlink()
+        self.assertFalse(self.impact(code=2)["ok"])
+
+    def test_alternative_and_optional_writers(self):
+        nodes = [script("left", writes={"a": "shared", "b": "optional"}),
+                 script("right", writes={"a": "shared"}),
+                 script("read", {"one": "shared", "two": "optional", "three": "initial"})]
+        result = self.graph(nodes, [("process_start1", "left"), ("process_start1", "right"),
+                                    ("left", "read"), ("right", "read")])["dependencies"]
+        shared, optional, initial = result["inputs"]
+        self.assertEqual(shared["status"], "multiple_writers")
+        self.assertEqual([w["node"] for w in shared["writers"]], ["left", "right"])
+        self.assertEqual(optional["status"], "conditional")
+        self.assertEqual(optional["writers"][0]["output_slot"], 2)
+        self.assertTrue(optional["entry_possible"])
+        self.assertEqual(initial["status"], "from_entry")
+        self.assertFalse(result["candidates"])
+
+    def test_loop_dynamic_expression_and_opaque_node(self):
+        result = self.graph([
+            script("a", {"counter": "i"}, {"next": "i"}),
+            node("middle", "log_task", "message", "FAKE_INPUT_SENTINEL"),
+            script("z", {"counter": "i", "other": "FAKE_INPUT_SENTINEL + 1"})],
+            [("process_start1", "a"), ("a", "a"), ("a", "middle"), ("middle", "z")])
+        loop, hidden, expr = result["dependencies"]["inputs"]
+        self.assertEqual(loop["status"], "conditional")
+        self.assertEqual(loop["writers"][0]["node"], "a")
+        for item in (hidden, expr):
+            self.assertEqual(item["status"], "unknown")
+            self.assertEqual(item["writers"], [])
+
+    def test_scope_and_unverified_source(self):
+        write(self.root / "main.json", flow([
+            script("same", writes={"out": "shared"}),
+            node("call", "sub_process", "process_path", "sub.json")],
+            [("process_start1", "same"), ("same", "call")]))
+        result = self.graph([
+            script("same", {"in": "shared"}, {"out": "local"}),
+            script("tail", {"in": "local"})],
+            [("process_start2", "same"), ("same", "tail")])
+        self.assertEqual(result["dependencies"]["inputs"][0]["status"], "from_entry")
+        data = json.loads(self.path.read_text(encoding="utf-8"))
+        source = next(n for n in data["nodes"]
+                      if n["flow_file"] == "sub.json" and n["node_id"] == "same")
+        (self.path.parent / source["file"]).write_text("changed", encoding="utf-8")
+        deps = self.check("--dependencies", code=2)["dependencies"]
+        self.assertEqual(deps["inputs"][0]["status"], "unknown")
+        self.assertEqual(deps["inputs"][0]["writers"], [])
+        self.assertIn({"flow": "sub.json", "node": "same"}, deps["review"])
 
     def test_corruption(self):
         first, second, third = self.manifest["nodes"]
