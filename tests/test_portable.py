@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 
 SKILLS = Path(__file__).resolve().parents[1] / "skills"
 
@@ -33,7 +34,15 @@ class PortableTest(unittest.TestCase):
         self.root = Path(temp.name) / "示例 project"
         self.root.mkdir()
         self.pkg = self.root.parent / "ipa-to-skills"
-        shutil.copytree(SKILLS / "ipa-to-skills", self.pkg)
+        # Exercise only the files promised by the documented distribution.
+        source = SKILLS / "ipa-to-skills"
+        doc = (source / "references/packaging.md").read_text(encoding="utf-8")
+        self.files = self.root.parent / "files.json"
+        write(self.files, json.loads(doc.split("```json")[1].split("```")[0]))
+        self.zip = self.root.parent / "skill.zip"
+        self.execute(source / "scripts/package_skill.py", source, self.files, self.zip)
+        with zipfile.ZipFile(self.zip) as archive:
+            archive.extractall(self.root.parent)
         analyzer = self.root.parent / "analyzer"
         shutil.copytree(SKILLS / "rpa-ipa-analyzer" / "scripts", analyzer)
         write(self.root / "project.json", {"process_list": [
@@ -130,6 +139,61 @@ class PortableTest(unittest.TestCase):
         result = self.check(code=2)
         self.assertIn("ambiguous_start", result["gaps"])
         self.assertEqual(result["nodes"][0]["artifact"], "unverified")
+
+    def test_whole_workflow_is_offline(self):
+        doc = (self.pkg / "references/contract.md").read_text(encoding="utf-8")
+        plan = json.loads(doc.split("```json")[1].split("```")[0])
+        plan["manifest_sha256"] = self.check()["manifest_sha256"]
+        cap = dict(plan["capabilities"][0], id="second", placement="connector",
+                   effect="remote_read")
+        plan["capabilities"].append(cap)
+        for label in ("sso", "login", "token", "session", "other", "none", "unknown"):
+            with self.subTest(label=label):
+                cap["authentication"] = label
+                write(self.plan, plan)
+                result = self.check("--plan", self.plan)["validation"]
+                self.assertEqual(result["scope"], "workflow")
+                self.assertEqual(result["production"], "skipped")
+                self.assertEqual(result["business_tests_run"], 0)
+                if label not in ("none", "unknown"):
+                    self.assertEqual(result["reason"], "authentication_required")
+        cap["authentication"] = "FAKE_INPUT_SENTINEL"
+        write(self.plan, plan)
+        self.assertFalse(self.check("--plan", self.plan, code=2)["ok"])
+        cap["authentication"] = "login"
+        for scope in (cap, plan):
+            scope["validation_mode"] = "production"
+            write(self.plan, plan)
+            self.assertFalse(self.check("--plan", self.plan, code=2)["ok"])
+            del scope["validation_mode"]
+
+    def test_reproducible_package_and_drift(self):
+        script = self.pkg / "scripts/package_skill.py"
+        write(self.pkg / "scripts/extra.json", {"private": "FAKE_INPUT_SENTINEL"})
+        target = self.root.parent / "copy.zip"
+        args = [script, self.pkg, self.files, target]
+        built = json.loads(self.execute(*args))
+        self.assertEqual(self.zip.read_bytes(), target.read_bytes())
+        self.assertEqual(json.loads(self.execute(*args, "--verify"))["sha256"], built["sha256"])
+        self.execute(*args, code=2)
+        self.assertEqual(self.zip.read_bytes(), target.read_bytes())
+        with target.open("ab") as handle:
+            handle.write(b"unexpected")
+        self.execute(*args, "--verify", code=2)
+        with (self.pkg / "SKILL.md").open("ab") as handle:
+            handle.write(b"changed")
+        self.execute(script, self.pkg, self.files, self.zip, "--verify", code=2)
+
+    def test_reject_unreviewed_inputs(self):
+        script = self.pkg / "scripts/package_skill.py"
+        target = self.root.parent / "bad.zip"
+        for name in ("scripts/../SKILL.md", "scripts/.env", "scripts/session.private.json",
+                     "scripts/manifest.json", "scripts/plan.py", "scripts/PLAN.py",
+                     "/outside", "scripts/unknown.py", "scripts/a:b"):
+            with self.subTest(name=name):
+                write(self.files, ["SKILL.md", "scripts/plan.py", name])
+                self.execute(script, self.pkg, self.files, target, code=2)
+                self.assertFalse(target.exists())
 
 
 if __name__ == "__main__":

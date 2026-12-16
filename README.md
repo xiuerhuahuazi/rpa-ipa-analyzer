@@ -13,6 +13,9 @@ Claude Code / Cursor / OpenAI Codex / OpenClaw / DSH 通用的 IPA Studio RPA �
 迁移只在本地处理，原始应用、快照、清单、运行记录均不属于公开交付物。
 运行合成数据回归：`python -m unittest discover -s tests`。
 
+迁移验收默认离线。涉及认证的整条流程仅使用虚构数据与模拟环境，跳过生产验证。
+可按[离线打包指南](skills/ipa-to-skills/references/packaging.md)构建和核验独立 ZIP。
+
 三种模式（同一 skill，不要再装 update/audit 独立技能）：
 
 | 模式 | 触发示例 | 产出 |

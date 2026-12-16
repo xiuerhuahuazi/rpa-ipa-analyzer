@@ -6,6 +6,10 @@ checks and portable capability plans. Copy its entire directory to your skill ro
 Keep source projects, extracts, plans and run logs private. Run synthetic checks
 with `python -m unittest discover -s tests`.
 
+Keep the whole workflow offline when any step involves authentication.
+See [reviewed ZIP builds](skills/ipa-to-skills/references/packaging.md) for the
+explicit file list and verification commands.
+
 ## Modes
 
 | Mode | Triggers | Output |
