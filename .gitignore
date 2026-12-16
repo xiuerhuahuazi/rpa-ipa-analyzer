@@ -28,6 +28,8 @@ Thumbs.db
 .version_check_cache
 
 # Temp files
+.ipa-local/
+*.private.json
 *.tmp
 *.temp
 _fixture/

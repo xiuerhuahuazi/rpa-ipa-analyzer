@@ -1,7 +1,6 @@
 ---
 name: rpa-ipa-analyzer
 description: 分析、增量更新或审计 IPA Studio RPA 项目（含 project.json + 流程 JSON 的应用目录）；提取流程内 Python/JS 代码、梳理业务流程、生成 Mermaid 流程图与业务规则报告。Analyze, incrementally update, or audit IPA Studio RPA projects. Triggers include 「分析这个 RPA 项目」「更新分析报告」「增量更新」「审计」「audit」, IPA flow understanding, Python extraction, business logic mapping. 模式 analyze（quick/standard/deep）· update · audit。Token-optimized extract-first workflow.
-whenToUse: 用户要求理解、分析、增量更新报告或审计一个 IPA Studio RPA 项目时使用。
 ---
 
 # IPA Studio RPA Analyzer
@@ -203,6 +202,12 @@ G1["查找JSON → 数据合并(三分组去重) → EXCEL美化(3 sheet+判断�
 ---
 
 ## 模式 A — analyze
+
+先检查 manifest 的 `missing_flows`、`edges_collected` 和节点文件。
+`artifact_kind=parameter-summary` 只记录组件和参数字段名，无法证明具体分支条件或变量值。
+旧快照可能只登记了文件名，缺失时标明证据缺口。流程清单不能直接当作执行顺序。
+按指定入口核对连线和子流程，区分静态可达、实际运行和未知。要拆解为可移植技能时，将本地
+manifest 交给可选的 `ipa-to-skills`。提取目录可能包含业务数据，禁止直接打包或公开。
 
 ```bash
 "<SK>/scripts/rpa.cmd" extract  "<project_path>" --force

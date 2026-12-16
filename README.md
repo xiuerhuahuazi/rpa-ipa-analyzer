@@ -6,7 +6,12 @@ Claude Code / Cursor / OpenAI Codex / OpenClaw / DSH 通用的 IPA Studio RPA �
 
 | 技能 | 用途 |
 |------|------|
-| [rpa-ipa-analyzer](./skills/rpa-ipa-analyzer/) | **唯一**可安装技能：分析 / 增量更新 / 审计 |
+| [rpa-ipa-analyzer](./skills/rpa-ipa-analyzer/) | 分析 / 增量更新 / 审计 |
+| [ipa-to-skills](./skills/ipa-to-skills/SKILL.md) | 从本地抽取快照核对执行路径、拆分业务能力、校验迁移方案 |
+
+按任务独立安装所需目录。迁移技能可单独消费已有 manifest，首次提取使用分析技能。
+迁移只在本地处理，原始应用、快照、清单、运行记录均不属于公开交付物。
+运行合成数据回归：`python -m unittest discover -s tests`。
 
 三种模式（同一 skill，不要再装 update/audit 独立技能）：
 
@@ -81,7 +86,8 @@ $SK/scripts/rpa.sh apply . --node 55          # 指定节点
 ```
 rpa-ipa-analyzer/                 # GitHub 仓库
 ├── skills/
-│   └── rpa-ipa-analyzer/         # 唯一 Agent Skill
+│   ├── ipa-to-skills/            # 能力设计与验证
+│   └── rpa-ipa-analyzer/         # 分析技能
 │       ├── SKILL.md              # analyze | update | audit
 │       ├── DSH.md                # DSH 适配说明
 │       ├── VERSION

@@ -1,0 +1,35 @@
+# 能力清单与验收
+
+以下只展示结构。替换快照摘要和来源，使用真实输入形成的清单始终留在本地。
+
+```json
+{
+  "manifest_sha256": "replace-with-inventory-digest",
+  "entry": "main.json",
+  "capabilities": [{
+    "id": "normalize-label",
+    "sources": [{"flow": "sub.json", "node": "transform"}],
+    "inputs": ["label"],
+    "outputs": ["normalized_label"],
+    "placement": "core",
+    "effect": "none",
+    "parity": "exact",
+    "reason": "只去首尾空白，输出按字符比较",
+    "tests": ["空串保持为空", "首尾空白被去除且内部空格保留"]
+  }]
+}
+```
+
+- placement 取 core、connector、host、retain。最后一项记录暂留原流程的步骤与理由。
+- effect 取 none、file_read、file_write、remote_read、remote_write。混合操作拆开描述。core 只接收 none。
+- remote_write 还要写 authorization、idempotency_key、reconciliation，描述确认范围、防重键和结果不明时如何核对。只填写规则，不填写凭据。运行时仍需实际授权。
+- parity 取 exact、invariants、changed、unmeasured，表示逐值对照、按约束对照、有意变化、未测。它是计划目标。参数摘要无法作为 exact 的依据。
+- sources 按流程路径和节点 ID 定位。快照字节变化后摘要失效，复核差异再更新，不能只替换摘要绕过检查。
+
+## 打包后的验收
+
+1. 使用相同的虚构输入或获准的本地基准。按业务键对账，随机结果检查唯一性、配额和缺口。
+2. 只复制发布清单中的文件，换工作目录执行所有文档命令和非法输入，检查退出码、结果结构及产物。缺依赖必须可定位。
+3. 每个目标宿主分别测试正例、相邻任务、缺少参数和拒绝执行的请求。记录自然触发和显式调用的各自分母。
+4. 外部操作使用替身验证。预览不写入，确认绑定操作与对象，部分成功只恢复失败项，结果未知先核对。
+5. 交付时列出已测项、未测项、允许差异、版本与回退包。公开仓库仅接受逐文件审查过的通用实现与纯虚构输入。

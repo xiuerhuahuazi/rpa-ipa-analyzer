@@ -1,5 +1,6 @@
 from __future__ import annotations
 import json, re, sys
+from hashlib import sha256
 from datetime import date
 from pathlib import Path
 from .core import safe_name, flow_shortname
@@ -59,6 +60,7 @@ def extract_project(project_path: str, force: bool = False,
     out_dir.mkdir(parents=True, exist_ok=True)
     all_metas: list[dict] = []
     all_edges: list[dict] = []
+    missing_flows = []
     seq = 0
     stats = {"py": 0, "js": 0, "heuristic": 0, "total_lines": 0, "ui_nodes": 0}
 
@@ -66,6 +68,7 @@ def extract_project(project_path: str, force: bool = False,
         flow_path_rel = proc.get("process_path", "")
         flow_path = root / flow_path_rel
         if not flow_path.exists():
+            missing_flows.append(flow_path_rel)
             print(f"[警告] 流程文件不存在，跳过: {flow_path_rel}")
             continue
 
@@ -94,6 +97,18 @@ def extract_project(project_path: str, force: bool = False,
 
             if is_heuristic:
                 filename = f"N{seq}_{short}{block_suffix}_{sname}.heuristic.json"
+                # These nodes have no extracted source code. Do not replicate
+                # literal values from the private manifest in their sidecars.
+                summary = {
+                    "kind": "parameter-summary",
+                    "component": meta.component_id,
+                    "input_fields": sorted(meta.input_vars),
+                    "output_fields": sorted(meta.output_vars),
+                }
+                (out_dir / filename).write_text(
+                    json.dumps(summary, ensure_ascii=False, indent=2) + "\n",
+                    encoding="utf-8",
+                )
                 stats["heuristic"] += 1
                 print(f"  → [启发式] {filename} ({meta.component_id}, fields: {list(meta.input_vars.keys())})")
             elif meta.ext == ".py":
@@ -128,6 +143,8 @@ def extract_project(project_path: str, force: bool = False,
                 "node_id": meta.node_id,
                 "show_name": meta.show_name,
                 "file": filename,
+                "artifact_kind": "parameter-summary" if is_heuristic else "code",
+                "artifact_sha256": sha256((out_dir / filename).read_bytes()).hexdigest(),
                 "flow_file": meta.flow_path,
                 "component": meta.component_id,
                 "input_vars": meta.input_vars,
@@ -158,6 +175,8 @@ def extract_project(project_path: str, force: bool = False,
         },
         "duplicates": {h: seqs for h, seqs in duplicates.items()} if duplicates else {},
         "edges": all_edges if collect_edges else [],
+        "missing_flows": missing_flows,
+        "edges_collected": collect_edges,
         "nodes": all_metas,
         "_schema_version": "2.0",
     }
