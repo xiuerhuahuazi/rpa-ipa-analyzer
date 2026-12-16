@@ -59,3 +59,12 @@ SKILL.md、独立脚本和必要资源。用目标宿主提供的适配器绑定
 先用干净目录和虚构输入验证包，再按目标分别报告业务对照、公开入口、自然语言选用与外部影响。
 计划校验成功仅说明结构和证据引用合格。将跳过的生产验证单列，排除在通过率与待办之外。
 缺少目标宿主时明确标记未测。
+
+## 4. 增量复核
+
+保留两次完整提取目录和旧版已审计划，用 [变更影响分析](references/dataflow.md) 找到要重跑的能力。
+不要用新摘要强行替换旧依据。外部模板或规则表变更时单独声明。
+
+```sh
+python -X utf8 "/skills/ipa-to-skills/scripts/impact.py" "/old/manifest.json" "/new/manifest.json" --plan "/work/plan.private.json"
+```

@@ -1,4 +1,6 @@
 from __future__ import annotations
+from hashlib import sha256
+import json
 from .extractors import extract_node_meta
 from .edges import collect_edges_from_flow
 from .result_types import NodeMeta, FlowEdge
@@ -53,6 +55,10 @@ def _collect_nodes(
     for node in nodes:
         meta = extract_node_meta(node, flow_path)
         if meta:
+            # Preserve changes hidden by value summaries or whitespace-normalized
+            # code hashes. Never include generated sequence numbers or headers.
+            payload = json.dumps(node.get("properties", []), sort_keys=True)
+            meta.properties_sha256 = sha256(payload.encode("utf-8")).hexdigest()
             if parent_block:
                 meta.parent_block = parent_block
             metas.append(meta)

@@ -175,6 +175,68 @@ class PortableTest(unittest.TestCase):
         self.check("--draft", self.plan, code=2)
         self.assertFalse(self.plan.exists())
 
+    def impact_fixture(self):
+        nodes = [script("rule", writes={"out": "value"}),
+                 script("show", reads={"v": "value"})]
+        edges = [("process_start2", "rule"), ("rule", "show")]
+        result = self.graph(nodes, edges)
+        before = self.root.parent / "before"
+        shutil.copytree(self.path.parent, before)
+        caps = [{"id": key, "inputs": ["text"], "outputs": ["label"], "tests": ["empty"],
+                 "placement": "core", "effect": "none", "parity": "unmeasured",
+                 "reason": "sample", "sources": [{"flow": "sub.json", "node": key}]}
+                for key in ("rule", "show")]
+        write(self.plan, {"manifest_sha256": result["manifest_sha256"],
+                          "entry": result["entry"], "capabilities": caps})
+        return nodes, edges
+
+    def impact(self, *args, code=0):
+        res = self.execute(self.pkg / "scripts/impact.py", self.root.parent / "before/manifest.json",
+                           self.path, "--plan", self.plan, *args, code=code)
+        self.assertNotIn("FAKE_INPUT_SENTINEL", res)
+        return json.loads(res)
+
+    def test_impact_distinguishes_reordering_and_rule_changes(self):
+        nodes, edges = self.impact_fixture()
+        self.graph(nodes[::-1], edges)
+        result = self.impact()
+        self.assertTrue(result["snapshot_changed"])
+        self.assertFalse(result["review_required"])
+        self.assertEqual(self.impact("--external-change")["downstream"], [1, 2])
+        nodes[0]["properties"][1]["params"][0]["value"] = "result = 'FAKE_INPUT_SENTINEL'"
+        self.graph(nodes, edges)
+        result = self.impact()
+        self.assertEqual(result["direct"], [1])
+        self.assertEqual(result["downstream"], [2])
+        self.assertEqual(result["production"], "skipped")
+        nodes[0] = script("rule", writes={"out": "value"})
+        nodes[1]["properties"][1]["params"][0]["value"] = "result = 'updated'"
+        self.graph(nodes, edges)
+        result = self.impact()
+        self.assertEqual(result["direct"], [2])
+        self.assertEqual(result["downstream"], [])
+
+    def test_impact_checks_links_defaults_and_missing_files(self):
+        nodes, edges = self.impact_fixture()
+        self.graph(nodes, edges[:1])
+        self.assertEqual(self.impact()["direct"], [1, 2])
+        updated = flow(nodes, edges)
+        updated["global_vars"] = {"example": "FAKE_INPUT_SENTINEL"}
+        write(self.root / "sub.json", updated)
+        self.execute(self.root.parent / "analyzer/extract_nodes.py", "extract", self.root, "--force")
+        self.assertEqual(self.impact()["changes"][0]["fields"], ["defaults"])
+        self.plan.write_text("{}", encoding="utf-8")
+        self.assertTrue(self.impact(code=2)["review_required"])
+
+    def test_impact_handles_legacy_snapshots_and_corrupt_artifacts(self):
+        self.impact_fixture()
+        current = json.loads(self.path.read_text(encoding="utf-8"))
+        del current["nodes"][0]["properties_sha256"]
+        write(self.path, current)
+        self.assertIn("legacy_snapshot", self.impact()["full_review_reasons"])
+        (self.path.parent / current["nodes"][0]["file"]).unlink()
+        self.assertFalse(self.impact(code=2)["ok"])
+
     def test_alternative_and_optional_writers(self):
         nodes = [script("left", writes={"a": "shared", "b": "optional"}),
                  script("right", writes={"a": "shared"}),
