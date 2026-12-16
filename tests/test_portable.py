@@ -121,6 +121,60 @@ class PortableTest(unittest.TestCase):
         self.assertEqual([(b["from"], b["to"]) for b in bounds["links"]], [(1, 2)])
         self.assertEqual(bounds["unassigned"], [{"flow": "sub.json", "node": "first"}])
 
+    def test_draft_review_and_source_coverage(self):
+        self.graph([script("clean", writes={"out": "FAKE_INPUT_SENTINEL"}),
+                    script("format", {"in": "FAKE_INPUT_SENTINEL"}),
+                    script("uncertain", {"other": "dynamic + 1"}),
+                    script("orphan")],
+                   [("process_start1", "clean"), ("clean", "format"), ("format", "uncertain")])
+        result = self.check("--draft", self.plan)
+        self.assertEqual(result["review_status"], "draft")
+        self.assertEqual(result["capabilities"], 2)
+        text = self.plan.read_text(encoding="utf-8")
+        for value in ("FAKE_INPUT_SENTINEL", "dynamic + 1", "orphan", "RuntimeError"):
+            self.assertNotIn(value, text)
+        plan = json.loads(text)
+        self.assertEqual(plan["review_sources"][0]["node"], "call")
+        self.assertEqual(plan["coverage"], "reachable_code")
+        self.assertEqual(plan["validation_mode"], "offline")
+        self.assertEqual([cap["basis"] for cap in plan["capabilities"]],
+                         ["linear_dependency", "manual_review"])
+        self.assertEqual([s["node"] for s in plan["capabilities"][0]["sources"]],
+                         ["clean", "format"])
+        self.check("--draft", self.plan, code=2)
+        self.assertEqual(self.plan.read_text(encoding="utf-8"), text)
+        for cap in plan["capabilities"]:
+            self.assertIsNone(cap["effect"])
+            self.assertIsNone(cap["placement"])
+            cap.update(inputs=["text"], outputs=["label"], reason="sample",
+                       tests=["empty input"], placement="core", effect="none")
+        write(self.plan, plan)
+        self.assertEqual(self.check("--plan", self.plan, code=2)["errors"], ["draft requires review"])
+        plan["review_status"] = "reviewed"
+        write(self.plan, plan)
+        self.assertEqual(self.check("--plan", self.plan)["validation"]["production"], "skipped")
+        plan["capabilities"].pop()
+        write(self.plan, plan)
+        self.assertIn("unassigned reachable scripts: 1", self.check("--plan", self.plan, code=2)["errors"])
+        plan["coverage"] = "selected"
+        write(self.plan, plan)
+        bounds = self.check("--plan", self.plan, "--dependencies")["boundaries"]
+        self.assertEqual(bounds["unassigned"], [{"flow": "sub.json", "node": "uncertain"}])
+
+    def test_draft_refuses_unsafe_destinations_and_bad_evidence(self):
+        public = self.root / "plan.json"
+        self.check("--draft", public, code=2)
+        self.assertFalse(public.exists())
+        self.manifest["missing_flows"] = ["unknown.json"]
+        write(self.path, self.manifest)
+        self.check("--draft", self.plan, code=2)
+        self.assertFalse(self.plan.exists())
+        self.manifest["missing_flows"] = []
+        write(self.path, self.manifest)
+        (self.path.parent / self.manifest["nodes"][0]["file"]).write_text("changed", encoding="utf-8")
+        self.check("--draft", self.plan, code=2)
+        self.assertFalse(self.plan.exists())
+
     def test_alternative_and_optional_writers(self):
         nodes = [script("left", writes={"a": "shared", "b": "optional"}),
                  script("right", writes={"a": "shared"}),

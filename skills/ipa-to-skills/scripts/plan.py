@@ -146,8 +146,59 @@ def strings(values):
         isinstance(v, str) and v.strip() for v in values)
 
 
+def write_draft(report, destination):
+    """Seed a private plan without inferring intent, permissions or equivalence."""
+    if not destination.name.endswith(".private.json"):
+        return {"stage": "draft", "ok": False, "errors": ["use a .private.json destination"]}
+    if report["gaps"] or any(row["artifact"] != "verified" for row in report["nodes"]):
+        return {"stage": "draft", "ok": False,
+                "errors": ["resolve inventory gaps and verify artifacts before drafting"]}
+
+    groups = list(report["dependencies"]["candidates"])
+    covered = {(ref["flow"], ref["node"]) for group in groups for ref in group["sources"]}
+    review = []
+    for row in report["nodes"]:
+        key = row["flow"], row["node"]
+        if key in covered or row["path"] == "unreachable":
+            continue
+        ref = {"flow": key[0], "node": key[1]}
+        if row["kind"] == "code" and row["path"] == "reachable":
+            # Branches and opaque mappings still need a deliberate decision.
+            groups.append({"basis": "manual_review", "sources": [ref]})
+        else:
+            review.append(dict(ref, path=row["path"], kind=row["kind"]))
+
+    capabilities = []
+    for group in groups:
+        identity = json.dumps(group["sources"], sort_keys=True).encode("utf-8")
+        capabilities.append({
+            "id": "candidate-" + sha256(identity).hexdigest()[:16],
+            "basis": group["basis"], "sources": group["sources"],
+            "inputs": [], "outputs": [], "tests": [], "reason": "",
+            "placement": None, "effect": None, "authentication": "unknown",
+            "parity": "unmeasured",
+        })
+    plan = {"entry": report["entry"], "manifest_sha256": report["manifest_sha256"],
+            "validation_mode": "offline", "review_status": "draft",
+            "coverage": "reachable_code", "capabilities": capabilities,
+            "review_sources": review}
+    try:
+        with destination.open("x", encoding="utf-8") as stream:
+            json.dump(plan, stream, ensure_ascii=False, indent=2)
+            stream.write("\n")
+    except FileExistsError:
+        return {"stage": "draft", "ok": False, "errors": ["destination already exists"]}
+    return {"stage": "draft", "ok": True, "review_status": "draft",
+            "capabilities": len(capabilities), "review_sources": len(review)}
+
+
 def validate(report, plan):
     errors = []
+    if (plan.get("review_status", "reviewed") != "reviewed"
+            or ("review_sources" in plan and "review_status" not in plan)):
+        errors.append("draft requires review")
+    if plan.get("coverage", "selected") not in ("selected", "reachable_code"):
+        errors.append("invalid coverage")
     if plan.get("validation_mode", "offline") != "offline":
         errors.append("only offline validation is supported")
     if plan.get("manifest_sha256") != report["manifest_sha256"] or plan.get("entry") != report["entry"]:
@@ -155,6 +206,8 @@ def validate(report, plan):
     if report["gaps"]:
         errors.append("unresolved graph gaps")
     index = {(r["flow"], r["node"]): r for r in report["nodes"]}
+    uncovered = {key for key, row in index.items()
+                 if row["path"] == "reachable" and row["kind"] == "code"}
     ids = set()
     caps = plan.get("capabilities")
     if not isinstance(caps, list) or not caps:
@@ -193,7 +246,9 @@ def validate(report, plan):
             errors.append(prefix + "missing sources")
             continue
         for ref in refs:
-            row = index.get((normalize(ref["flow"]), ref["node"]))
+            key = normalize(ref["flow"]), ref["node"]
+            row = index.get(key)
+            uncovered.discard(key)
             if not row:
                 errors.append(prefix + "unknown source")
             elif cap.get("placement") != "retain":
@@ -201,6 +256,8 @@ def validate(report, plan):
                     errors.append(prefix + "source not reachable and verified")
                 if cap.get("parity") == "exact" and row["kind"] != "code":
                     errors.append(prefix + "summary cannot establish exact behavior")
+    if plan.get("coverage") == "reachable_code" and uncovered:
+        errors.append("unassigned reachable scripts: %d" % len(uncovered))
     return errors
 
 
@@ -222,13 +279,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest", type=Path)
     parser.add_argument("--entry", required=True)
-    parser.add_argument("--plan", type=Path)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--plan", type=Path)
+    mode.add_argument("--draft", type=Path, metavar="PLAN.private.json",
+                      help="create a new local plan for human review without overwriting")
     parser.add_argument("--dependencies", action="store_true",
                         help="trace mapped inputs and suggest capability boundaries")
     args = parser.parse_args()
     try:
-        report = inspect(args.manifest, args.entry, args.dependencies)
-        if args.plan:
+        report = inspect(args.manifest, args.entry, args.dependencies or args.draft is not None)
+        if args.draft:
+            result = write_draft(report, args.draft)
+        elif args.plan:
             plan = read_json(args.plan.read_bytes())
             errors = validate(report, plan)
             result = {"stage": "plan", "ok": not errors, "errors": errors}
