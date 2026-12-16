@@ -1,5 +1,9 @@
 # rpa-ipa-analyzer
 
+For a reviewed source to Codex and MobileWork ZIP workflow, see the
+[offline builder and synthetic examples](delivery/README.md). Host discovery
+and live actions are outside the offline checks.
+
 Install the analyzer for analysis, updates and audits. Install
 [ipa-to-skills](skills/ipa-to-skills/SKILL.md) separately for local reachability
 checks and portable capability plans. Copy its entire directory to your skill root.

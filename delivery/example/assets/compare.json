@@ -1,0 +1,20 @@
+{
+  "rows": [
+    {
+      "id": "R1",
+      "expected": "A",
+      "actual": "A"
+    },
+    {
+      "id": "R2",
+      "expected": "A",
+      "actual": "B"
+    },
+    {
+      "id": "R3",
+      "expected": "A",
+      "actual": "A",
+      "confident": false
+    }
+  ]
+}

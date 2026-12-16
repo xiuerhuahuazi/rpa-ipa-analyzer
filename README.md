@@ -108,6 +108,9 @@ rpa-ipa-analyzer/                 # GitHub 仓库
 
 ## 运行要求
 
+需要从已审脚本生成两个离线目标包时，见[双目标构建与验收](delivery/README.md)。
+仓库提供虚构的字段核对、分组汇总、到期提醒预览样例，并以独立解压的包进行回归。
+
 - Python 3.8+（标准库）
 - IPA Studio 项目（`project.json` + 流程 JSON）
 

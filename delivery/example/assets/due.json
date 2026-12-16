@@ -1,0 +1,35 @@
+{
+  "as_of": "2030-03-01",
+  "rows": [
+    {
+      "id": "E1",
+      "due": "2030-03-01",
+      "state": "pending"
+    },
+    {
+      "id": "E2",
+      "due": "2030-03-01",
+      "state": "unknown"
+    },
+    {
+      "id": "E3",
+      "due": "2030-03-01",
+      "state": "sent"
+    },
+    {
+      "id": "E4",
+      "due": "2030-03-01",
+      "state": "unrecorded"
+    },
+    {
+      "id": "E5",
+      "due": "2030-03-01",
+      "state": "cancelled"
+    },
+    {
+      "id": "E6",
+      "due": "2030-03-02",
+      "state": "pending"
+    }
+  ]
+}
