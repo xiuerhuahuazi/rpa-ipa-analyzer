@@ -5,7 +5,7 @@ description: 分析、增量更新或审计 IPA Studio RPA 项目（含 project.
 
 # IPA Studio RPA Analyzer
 
-版本：**3.3.4**。`<SK>` = 本技能安装目录（含 `scripts/`）。
+版本：**3.4.0**。`<SK>` = 本技能安装目录（含 `scripts/`）。
 下文所有路径都相对 `<SK>` 解析；平台若注入「技能基目录 / skill base directory」提示，以该提示为准。
 
 支持的平台：Claude Code / Cursor / OpenAI Codex / OpenClaw / **DSH**（适配说明见 `<SK>/DSH.md`）。
