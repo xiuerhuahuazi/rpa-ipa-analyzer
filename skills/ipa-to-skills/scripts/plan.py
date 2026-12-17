@@ -8,6 +8,9 @@ import posixpath
 import sys
 
 
+VALIDATION_MODES = ("unspecified", "offline", "staging", "production")
+
+
 def normalize(value):
     if not isinstance(value, str) or not value.strip():
         raise ValueError("invalid flow reference")
@@ -179,7 +182,7 @@ def write_draft(report, destination):
             "parity": "unmeasured",
         })
     plan = {"entry": report["entry"], "manifest_sha256": report["manifest_sha256"],
-            "validation_mode": "offline", "review_status": "draft",
+            "validation_mode": "unspecified", "review_status": "draft",
             "coverage": "reachable_code", "capabilities": capabilities,
             "review_sources": review}
     try:
@@ -199,8 +202,8 @@ def validate(report, plan):
         errors.append("draft requires review")
     if plan.get("coverage", "selected") not in ("selected", "reachable_code"):
         errors.append("invalid coverage")
-    if plan.get("validation_mode", "offline") != "offline":
-        errors.append("only offline validation is supported")
+    if plan.get("validation_mode", "unspecified") not in VALIDATION_MODES:
+        errors.append("invalid validation mode")
     if plan.get("manifest_sha256") != report["manifest_sha256"] or plan.get("entry") != report["entry"]:
         errors.append("snapshot or entry mismatch")
     if report["gaps"]:
@@ -214,8 +217,8 @@ def validate(report, plan):
         return errors + ["missing capabilities"]
     for number, cap in enumerate(caps, 1):
         prefix = "capability %d: " % number
-        if cap.get("validation_mode", "offline") != "offline":
-            errors.append(prefix + "only offline validation is supported")
+        if cap.get("validation_mode", "unspecified") not in VALIDATION_MODES:
+            errors.append(prefix + "invalid validation mode")
         if cap.get("authentication", "unknown") not in (
                 "none", "unknown", "sso", "login", "token", "session", "other"):
             errors.append(prefix + "invalid authentication category")
@@ -262,17 +265,11 @@ def validate(report, plan):
 
 
 def validation_scope(plan):
-    # A single authenticated step affects the whole workflow. Only category
-    # labels are accepted; do not echo input values, consult a host or run code.
-    modes = {c.get("authentication", "unknown") for c in plan["capabilities"]}
-    if modes - {"none", "unknown"}:
-        reason = "authentication_required"
-    elif "unknown" in modes:
-        reason = "authentication_unspecified"
-    else:
-        reason = "offline_only"
-    return {"mode": "offline", "scope": "workflow", "production": "skipped",
-            "reason": reason, "business_tests_run": 0}
+    """Describe requested targets without inferring authorization or executing tests."""
+    mode = plan.get("validation_mode", "unspecified")
+    return {"mode": mode, "scope": "plan", "production": "not_run",
+            "capability_modes": [cap.get("validation_mode", mode) for cap in plan["capabilities"]],
+            "business_tests_run": 0}
 
 
 def main():

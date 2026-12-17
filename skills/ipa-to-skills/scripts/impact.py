@@ -104,7 +104,7 @@ def compare(before, after, plan, external=False):
         elif reasons or refs.intersection(affected):
             downstream.append(position)
     return {
-        "ok": True, "stage": "impact", "production": "skipped",
+        "ok": True, "stage": "impact", "production": "not_run",
         "snapshot_changed": old["manifest_sha256"] != new["manifest_sha256"],
         "review_required": bool(changes or reasons), "full_review_reasons": sorted(reasons),
         "direct": direct, "downstream": downstream,
@@ -124,7 +124,7 @@ def main():
         result = compare(args.before, args.after, read_json(args.plan.read_bytes()),
                          args.external_change)
     except (OSError, ValueError, TypeError, AttributeError, KeyError, RuntimeError):
-        result = {"ok": False, "stage": "impact", "production": "skipped",
+        result = {"ok": False, "stage": "impact", "production": "not_run",
                   "review_required": True, "error": "check both snapshots and baseline plan"}
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0 if result["ok"] else 2
