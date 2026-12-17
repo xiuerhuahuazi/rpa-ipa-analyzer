@@ -1,6 +1,6 @@
 # IPA Studio RPA Skills
 
-[English](README.en.md) · [下载 v3.4.0](https://github.com/xiuerhuahuazi/rpa-ipa-analyzer/releases/tag/v3.4.0) · [更新日志](CHANGELOG.md)
+[English](README.en.md) · [下载 v3.4.1](https://github.com/xiuerhuahuazi/rpa-ipa-analyzer/releases/tag/v3.4.1) · [更新日志](CHANGELOG.md)
 
 从 IPA Studio 项目提取流程，检查哪些脚本从入口可达，再把可复用的规则拆成独立技能。业务逻辑可以共用，Codex 和 MobileWork 各自使用对应的入口说明与元数据。
 
@@ -47,7 +47,9 @@ python -X utf8 skills/ipa-to-skills/scripts/plan.py ../work/.extracted_nodes/man
 python -X utf8 skills/ipa-to-skills/scripts/impact.py ../old/manifest.json ../new/manifest.json --plan ../work/plan.private.json
 ```
 
-入口可达只表示存在静态路径。候选分组需要人工判断，无法确认的依赖应单独复核。项目、快照、计划、日志及凭据仅留在本地。涉及 SSO、登录、令牌或认证条件不明的流程，整条链路仅做静态分析与虚构数据模拟，跳过生产业务验证。
+入口可达只表示存在静态路径。候选分组需要人工判断，无法确认的依赖应单独复核。项目、快照、计划、日志及凭据仅留在本地。
+
+**认证与验收环境分开配置。** SSO、登录、令牌等认证需求应保留在目标技能中。用 `validation_mode` 指定离线、预发布或生产验收。缺少环境时可先交付技能，注明本次未测项，待具备环境和授权后按计划验证。静态检查、打包和核验不会自动发起业务调用。
 
 ## 分析技能的三种模式
 
@@ -133,7 +135,7 @@ rpa-ipa-analyzer/                 # GitHub 仓库
 
 ## 运行要求
 
-需要从已审脚本生成两个离线目标包时，见[双目标构建与验收](delivery/README.md)。
+需要从已审脚本生成两个目标包时，见[双目标构建与验收](delivery/README.md)。
 仓库提供虚构的字段核对、分组汇总、到期提醒预览样例，并以独立解压的包进行回归。
 
 - Python 3.8+（标准库）

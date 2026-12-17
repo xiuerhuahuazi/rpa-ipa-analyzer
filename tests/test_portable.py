@@ -136,7 +136,7 @@ class PortableTest(unittest.TestCase):
         plan = json.loads(text)
         self.assertEqual(plan["review_sources"][0]["node"], "call")
         self.assertEqual(plan["coverage"], "reachable_code")
-        self.assertEqual(plan["validation_mode"], "offline")
+        self.assertEqual(plan["validation_mode"], "unspecified")
         self.assertEqual([cap["basis"] for cap in plan["capabilities"]],
                          ["linear_dependency", "manual_review"])
         self.assertEqual([s["node"] for s in plan["capabilities"][0]["sources"]],
@@ -152,7 +152,7 @@ class PortableTest(unittest.TestCase):
         self.assertEqual(self.check("--plan", self.plan, code=2)["errors"], ["draft requires review"])
         plan["review_status"] = "reviewed"
         write(self.plan, plan)
-        self.assertEqual(self.check("--plan", self.plan)["validation"]["production"], "skipped")
+        self.assertEqual(self.check("--plan", self.plan)["validation"]["production"], "not_run")
         plan["capabilities"].pop()
         write(self.plan, plan)
         self.assertIn("unassigned reachable scripts: 1", self.check("--plan", self.plan, code=2)["errors"])
@@ -208,7 +208,7 @@ class PortableTest(unittest.TestCase):
         result = self.impact()
         self.assertEqual(result["direct"], [1])
         self.assertEqual(result["downstream"], [2])
-        self.assertEqual(result["production"], "skipped")
+        self.assertEqual(result["production"], "not_run")
         nodes[0] = script("rule", writes={"out": "value"})
         nodes[1]["properties"][1]["params"][0]["value"] = "result = 'updated'"
         self.graph(nodes, edges)
@@ -344,29 +344,35 @@ class PortableTest(unittest.TestCase):
         self.assertIn("ambiguous_start", result["gaps"])
         self.assertEqual(result["nodes"][0]["artifact"], "unverified")
 
-    def test_whole_workflow_is_offline(self):
+    def test_authentication_does_not_override_validation_targets(self):
         doc = (self.pkg / "references/contract.md").read_text(encoding="utf-8")
         plan = json.loads(doc.split("```json")[1].split("```")[0])
         plan["manifest_sha256"] = self.check()["manifest_sha256"]
         cap = dict(plan["capabilities"][0], id="second", placement="connector",
                    effect="remote_read")
         plan["capabilities"].append(cap)
+        plan["validation_mode"] = "production"
+        plan["capabilities"][0]["validation_mode"] = "offline"
         for label in ("sso", "login", "token", "session", "other", "none", "unknown"):
             with self.subTest(label=label):
                 cap["authentication"] = label
                 write(self.plan, plan)
                 result = self.check("--plan", self.plan)["validation"]
-                self.assertEqual(result["scope"], "workflow")
-                self.assertEqual(result["production"], "skipped")
+                self.assertEqual(result["scope"], "plan")
+                self.assertEqual(result["mode"], "production")
+                self.assertEqual(result["capability_modes"], ["offline", "production"])
+                self.assertEqual(result["production"], "not_run")
                 self.assertEqual(result["business_tests_run"], 0)
-                if label not in ("none", "unknown"):
-                    self.assertEqual(result["reason"], "authentication_required")
+        cap["validation_mode"] = "staging"
+        write(self.plan, plan)
+        result = self.check("--plan", self.plan)["validation"]
+        self.assertEqual(result["capability_modes"], ["offline", "staging"])
         cap["authentication"] = "FAKE_INPUT_SENTINEL"
         write(self.plan, plan)
         self.assertFalse(self.check("--plan", self.plan, code=2)["ok"])
         cap["authentication"] = "login"
         for scope in (cap, plan):
-            scope["validation_mode"] = "production"
+            scope["validation_mode"] = "invalid"
             write(self.plan, plan)
             self.assertFalse(self.check("--plan", self.plan, code=2)["ok"])
             del scope["validation_mode"]

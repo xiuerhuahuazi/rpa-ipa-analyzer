@@ -88,7 +88,7 @@ class DeliveryTests(unittest.TestCase):
         self.build("--verify", code=2)
         self.assertTrue(archive.read_bytes().endswith(b"unexpected"))
 
-    def test_plan_binding_without_copying_private_data(self):
+    def plan_fixture(self):
         spec_path = self.source / "skill.json"
         spec = json.loads(spec_path.read_text(encoding="utf-8"))
         spec["capability_ids"] = ["PRIVATE_FIXTURE_SENTINEL"]
@@ -109,7 +109,12 @@ class DeliveryTests(unittest.TestCase):
         data = {"entry": "main.json", "review_status": "draft", "capabilities": [cap],
                 "manifest_sha256": sha256(manifest.read_bytes()).hexdigest()}
         args = ["--plan", plan, "--manifest", manifest]
-        for status, auth in [("draft", "none"), ("reviewed", "unknown"), ("reviewed", "sso")]:
+        return data, cap, args
+
+    def test_plan_binding_without_copying_private_data(self):
+        data, cap, args = self.plan_fixture()
+        plan = args[1]
+        for status, auth in [("draft", "none"), ("reviewed", "unknown"), ("reviewed", "invalid")]:
             data["review_status"] = status
             cap["authentication"] = auth
             plan.write_text(json.dumps(data), encoding="utf-8")
@@ -120,6 +125,47 @@ class DeliveryTests(unittest.TestCase):
         self.build(*args)
         for artifact in self.output.iterdir():
             self.assertNotIn(b"PRIVATE_FIXTURE_SENTINEL", artifact.read_bytes())
+
+    def test_reviewed_authenticated_connectors_can_ship_without_execution(self):
+        data, cap, args = self.plan_fixture()
+        data.update(review_status="reviewed", validation_mode="production")
+        for auth in ("sso", "login", "token", "session"):
+            with self.subTest(auth=auth):
+                cap.update(placement="connector", authentication=auth, effect="remote_read")
+                args[1].write_text(json.dumps(data), encoding="utf-8")
+                self.output = self.work / auth
+                self.build(*args)
+                self.build(*args, "--verify")
+                report = json.loads((self.output / "build.json").read_text(encoding="utf-8"))
+                self.assertEqual(report["production"], "not_run")
+                self.assertTrue(report["plan_checked"])
+                for artifact in self.output.iterdir():
+                    self.assertNotIn(b"PRIVATE_FIXTURE_SENTINEL", artifact.read_bytes())
+
+    def test_remote_writes_still_need_reviewed_controls(self):
+        data, cap, args = self.plan_fixture()
+        data.update(review_status="reviewed", validation_mode="staging")
+        cap.update(placement="host", effect="remote_write", authentication="sso")
+        args[1].write_text(json.dumps(data), encoding="utf-8")
+        self.build(*args, code=2)
+        cap.update(authorization="confirm", idempotency_key="event", reconciliation="check receipt")
+        cap["placement"] = "retain"
+        args[1].write_text(json.dumps(data), encoding="utf-8")
+        self.build(*args, code=2)
+        cap["placement"] = "host"
+        args[1].write_text(json.dumps(data), encoding="utf-8")
+        self.build(*args)
+
+    def test_verify_legacy_build_without_loosening_hash_checks(self):
+        self.build()
+        path = self.output / "build.json"
+        report = json.loads(path.read_text(encoding="utf-8"))
+        report.update(format=1, production="skipped")
+        path.write_bytes(json.dumps(report, sort_keys=True, indent=2).encode("utf-8"))
+        self.build("--verify")
+        report["archives"]["codex"] = "changed"
+        path.write_bytes(json.dumps(report, sort_keys=True, indent=2).encode("utf-8"))
+        self.build("--verify", code=2)
 
 
 if __name__ == "__main__":

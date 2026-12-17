@@ -1,4 +1,4 @@
-"""Build two host distributions from one explicitly reviewed, offline source."""
+"""Build two host distributions from one explicitly reviewed source without running it."""
 import argparse
 from hashlib import sha256
 import json
@@ -32,8 +32,9 @@ def check_plan(manifest, path, spec):
             "select reviewed capabilities")
     for cid in selected:
         cap = caps[cid]
-        require(cap["placement"] != "retain" and cap["effect"] in ("none", "file_read", "file_write")
-                and cap.get("authentication") == "none", "not an offline capability")
+        # Packaging a connector does not execute it or authorize a remote action.
+        require(cap["placement"] != "retain", "retained capability")
+        require(cap.get("authentication", "unknown") != "unknown", "unresolved authentication")
 
 
 def assemble(source, spec):
@@ -104,9 +105,9 @@ def main():
         else:
             require("capability_ids" not in spec, "missing plan")
         hashes, payloads = assemble(args.source, spec)
-        report = {"format": 1, "plan_checked": bool(args.plan), "files": hashes,
+        report = {"format": 2, "plan_checked": bool(args.plan), "files": hashes,
                   "archives": {host: sha256(data).hexdigest() for host, data in payloads.items()},
-                  "production": "skipped", "host_invocation": "not_measured"}
+                  "production": "not_run", "host_invocation": "not_measured"}
         outputs = {host + ".zip": data for host, data in payloads.items()}
         outputs["build.json"] = json.dumps(report, sort_keys=True, indent=2).encode("utf-8")
         if not args.verify:
@@ -115,7 +116,12 @@ def main():
             path = args.destination / filename
             if args.verify:
                 with path.open("rb") as f:
-                    require(f.read(len(data) + 1) == data, "output mismatch")
+                    actual = f.read(len(data) + 1)
+                    if filename == "build.json" and actual != data:
+                        # v3.4.0 used a different status label. Still compare every byte.
+                        legacy = dict(report, format=1, production="skipped")
+                        data = json.dumps(legacy, sort_keys=True, indent=2).encode("utf-8")
+                    require(actual == data, "output mismatch")
             else:
                 with path.open("xb") as f:
                     f.write(data)

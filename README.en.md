@@ -1,6 +1,6 @@
 # IPA Studio RPA Skills
 
-[中文](README.md) · [Download v3.4.0](https://github.com/xiuerhuahuazi/rpa-ipa-analyzer/releases/tag/v3.4.0) · [Changelog](CHANGELOG.md)
+[中文](README.md) · [Download v3.4.1](https://github.com/xiuerhuahuazi/rpa-ipa-analyzer/releases/tag/v3.4.1) · [Changelog](CHANGELOG.md)
 
 Trace an IPA Studio workflow from its entry point, decide which rules to reuse and package the same reviewed implementation for Codex and MobileWork.
 
@@ -47,7 +47,7 @@ python -X utf8 skills/ipa-to-skills/scripts/plan.py ../work/.extracted_nodes/man
 python -X utf8 skills/ipa-to-skills/scripts/impact.py ../old/manifest.json ../new/manifest.json --plan ../work/plan.private.json
 ```
 
-Static reachability indicates a possible path. Review proposed groupings and unresolved dependencies manually. Keep projects, extracts, plans, logs and credentials private. For workflows involving SSO, login, tokens or unclear authentication, use static review and synthetic offline simulations for the entire workflow. Skip production verification.
+Static reachability indicates a possible path. Review proposed groupings and unresolved dependencies manually. Keep projects, extracts, plans, logs and credentials private. Keep required SSO, login and token flows in the target skill. Set `validation_mode` independently to plan offline, staging or production checks. If the environment is unavailable, ship the skill with a record of untested steps and run them once the environment and authorization are available. Static checks and builds never initiate business calls.
 
 ## Modes
 
